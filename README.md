@@ -8,5 +8,8 @@ und sie claimt (= Bearbeiten-Seite öffnen).
 Regeln: kein Schloss · nur Version 1, 3 und 5 · keine gesperrten IKB-Honorartexte · 0 Goldsterne (Profil-Check) · keine Schulkollegen (Standard: HTL Spengergasse) ·
 max. 1 offen · Monatszähler mit Hinweis bei 100.
 
+**Claude-Feedback:** Nach jedem Claim schreibt Claude ein kurzes Feedback zum Text ins Panel.
+API-Key wird im Panel eingetragen und nur im Browser (localStorage) gespeichert – nie im Repo.
+
 - `bot.js` – der Bot
 - `index.html` – Pages-Seite, baut daraus das Lesezeichen
