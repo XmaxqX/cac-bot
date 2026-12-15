@@ -1,5 +1,5 @@
 /* campus a college Claim-Bot – Bookmarklet-Version.
-   Läuft direkt im Tab der Artikelverwaltung, prüft alle 500 ms (einstellbar) auf neue Texte. */
+   Läuft direkt im Tab der Artikelverwaltung, prüft alle 250 ms (einstellbar) auf neue Texte. */
 (() => {
   const HOST = 'www.campus-a-college.at';
   if (window.__cacBot) { window.__cacBot.toggle(); return; }
@@ -14,7 +14,7 @@
   // ---------- Einstellungen & Zustand ----------
   const CFG_KEY = 'cacBotCfg', ST_KEY = 'cacBotState';
   const DEF = {
-    v: 2, maxGoldstars: 0, allowedVersions: [1, 3, 5],
+    v: 3, maxGoldstars: 0, allowedVersions: [1, 3, 5],
     blockedSchools: ['HTL Spengergasse'], blockedAuthors: [],
     // Honorar-Texte mit diesen Titeln nicht claimen (Teil-Treffer genügt)
     blockedHonorarTitles: [
@@ -24,9 +24,10 @@
       'IKB fragt dich: Ein Tag ohne Strom – und dann?',
       'IKB fragt dich: Wie viel Wasserkraft braucht die Energiewende?',
     ],
-    maxOpen: 1, stopAt100: false, intervalMs: 500,
+    maxOpen: 1, stopAt100: false, intervalMs: 250,
   };
-  const MIN_INTERVAL = 250;
+  // Es läuft nie mehr als eine Abfrage gleichzeitig – bei langsamem Server bestimmt dessen Antwortzeit das Tempo
+  const MIN_INTERVAL = 100;
   const interval = () => Math.max(MIN_INTERVAL, parseInt(cfg.intervalMs, 10) || DEF.intervalMs);
   const load = (k, d) => { try { return Object.assign({}, d, JSON.parse(localStorage.getItem(k) || '{}')); } catch (_) { return { ...d }; } };
   const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) {} };
@@ -40,6 +41,12 @@
     if (stored && (stored.v || 1) < 2) {
       cfg.allowedVersions = [...new Set([...(cfg.allowedVersions || []), 5])].sort((a, b) => a - b);
       cfg.blockedHonorarTitles = DEF.blockedHonorarTitles.slice();
+      cfg.v = DEF.v;
+      save(CFG_KEY, cfg);
+    }
+    // v3: altes Standard-Intervall (500/1000 ms) auf das neue schnellere umstellen
+    if (stored && (stored.v || 1) < 3) {
+      if (!stored.intervalMs || stored.intervalMs >= 500) cfg.intervalMs = DEF.intervalMs;
       cfg.v = DEF.v;
       save(CFG_KEY, cfg);
     }
@@ -106,6 +113,22 @@
     return p;
   }
 
+  // Goldsterne aller Autor:innen in der Tabelle schon vorab laden (auch gesperrte/vergebene Texte),
+  // damit beim nächsten Text derselben Person kein Profilaufruf mehr nötig ist. Max. 2 neue pro Takt.
+  function prefetchProfiles() {
+    const seen = new Set();
+    let started = 0;
+    for (const a of document.querySelectorAll('table tbody tr a[href^="/profil/"]')) {
+      const p = a.getAttribute('href');
+      if (seen.has(p)) continue;
+      seen.add(p);
+      const hit = goldCache.get(p);
+      if ((hit && Date.now() - hit.t < GOLD_TTL) || pending.has(p)) continue;
+      goldstars(p);
+      if (++started >= 2) break;
+    }
+  }
+
   // ---------- Claimen ----------
   function beep() {
     try {
@@ -116,12 +139,11 @@
   }
 
   async function claim(a) {
+    // Sofort direkte Anfrage an die Bearbeiten-Seite: claimt serverseitig, ohne auf den neuen Tab zu warten
+    // (ein neuer Tab braucht spürbar länger, bis seine Anfrage rausgeht)
+    fetch(a.edit, { credentials: 'include', cache: 'no-store' }).catch(() => {});
     let win = null;
     try { win = window.open(a.edit, '_blank'); } catch (_) {}
-    if (!win) {
-      // Pop-up blockiert: Bearbeiten-Seite im Hintergrund aufrufen, Link im Panel anzeigen
-      try { await fetch(a.edit, { credentials: 'include' }); } catch (_) {}
-    }
     open.push({ edit: a.edit, title: a.title, win });
     st.claimed.push(a.edit);
     st.count += 1;
@@ -147,8 +169,9 @@
       const d = component();
       if (d && typeof d.fetchRecords === 'function') {
         await d.fetchRecords();
-        // Tabelle erst lesen, wenn Alpine sie neu gezeichnet hat
-        if (window.Alpine && typeof window.Alpine.nextTick === 'function') await new Promise((r) => window.Alpine.nextTick(r));
+        // Tabelle erst lesen, wenn Alpine sie neu gezeichnet hat. Alpine zeichnet in Microtasks;
+        // ein MessageChannel-Schritt läuft danach und wird (anders als setTimeout/nextTick) im Hintergrund nicht gedrosselt.
+        await new Promise((r) => { const ch = new MessageChannel(); ch.port1.onmessage = () => r(); ch.port2.postMessage(0); });
       }
       setStatus(`Läuft · letzte Prüfung ${new Date().toLocaleTimeString('de-AT')}`);
 
@@ -167,6 +190,7 @@
         if (golds[i] === null || golds[i] > cfg.maxGoldstars) continue;
         await claim(cands[i]);
       }
+      prefetchProfiles();
       render();
     } catch (e) {
       setStatus('Fehler: ' + e.message);
@@ -221,7 +245,7 @@
 <details><summary>Einstellungen</summary>
  <label>Max. Goldsterne der Autor:in</label><input type="number" id="cac-gold" min="0">
  <label>Erlaubte Versionen (z. B. 1, 3)</label><input type="text" id="cac-vers">
- <label>Prüf-Intervall in ms (min. 250)</label><input type="number" id="cac-int" min="250" step="50">
+ <label>Prüf-Intervall in ms (min. 100)</label><input type="number" id="cac-int" min="100" step="50">
  <label>Max. gleichzeitig offen</label><input type="number" id="cac-max" min="1">
  <label>Gesperrte Schulen (pro Zeile)</label><textarea id="cac-schools"></textarea>
  <label>Gesperrte Autor:innen (pro Zeile)</label><textarea id="cac-authors"></textarea>
